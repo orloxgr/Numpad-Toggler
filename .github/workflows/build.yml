@@ -1,4 +1,4 @@
-name: Build Windows EXE
+name: Build Windows downloads
 
 on:
   push:
@@ -34,9 +34,32 @@ jobs:
           -p:PublishTrimmed=false
           --output publish
 
-      - name: Upload Windows EXE
+      - name: Install Inno Setup
+        shell: pwsh
+        run: choco install innosetup --no-progress -y
+
+      - name: Build Windows installer
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item publish/KeyboardToggler.exe dist/KeyboardToggler.exe
+          $iscc = @(
+            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+            "${env:ProgramFiles}\Inno Setup 6\ISCC.exe"
+            "${env:LocalAppData}\Programs\Inno Setup 6\ISCC.exe"
+          ) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+          if (-not $iscc) {
+            throw "Inno Setup compiler was not found."
+          }
+          & $iscc `
+            /DMyAppVersion=1.1.0 `
+            installer/KeyboardToggler.iss
+
+      - name: Upload Windows downloads
         uses: actions/upload-artifact@v7
         with:
           name: KeyboardToggler-win-x64
-          path: publish/KeyboardToggler.exe
+          path: |
+            dist/KeyboardToggler.exe
+            dist/KeyboardToggler-Setup.exe
           if-no-files-found: error

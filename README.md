@@ -10,6 +10,10 @@ press-once-to-repeat, press-again-to-stop toggles.
   repeating it.
 - Tap the same key again to stop it.
 - You can toggle multiple numpad keys at the same time.
+- In **Settings**, you can switch from continuous repeating to periodic taps.
+  Choose a base interval and random factor for more natural timing. For example,
+  10 seconds with a 10% random factor produces a fresh delay between 9 and 11
+  seconds after every tap.
 - Press **Ctrl + Alt + F12** for an emergency reset. This disables toggle mode
   and releases every active key.
 - Double-click the tray icon to enable or disable toggle mode. Right-click it
@@ -34,29 +38,58 @@ and repeat-speed settings until you press that key again.
 Disabling toggle mode, using the emergency reset, or exiting the application
 always releases every key held by Keyboard Toggler.
 
-## Download the EXE
+## Download
 
-1. Open the repository's **Actions** tab.
-2. Open the latest successful **Build Windows EXE** run.
-3. Download the `KeyboardToggler-win-x64` artifact.
-4. Extract and run `KeyboardToggler.exe`.
+Open the [latest GitHub release](https://github.com/orloxgr/Numpad-Toggler/releases/latest)
+and choose one of:
 
-The executable is self-contained and does not require .NET or Python to be
-installed. Because it is not code-signed, Windows SmartScreen may show an
+- `KeyboardToggler-Setup.exe` for the recommended installer.
+- `KeyboardToggler.exe` for the portable version.
+
+The installer offers an optional **Run Keyboard Toggler when Windows starts**
+setting. The same setting is available in the welcome window shown on the
+application's first launch.
+
+Both downloads are self-contained and do not require .NET or Python to be
+installed. Because they are not code-signed, Windows SmartScreen may show an
 unknown-publisher warning.
+
+Development builds are also available from successful **Build Windows
+downloads** runs in the repository's **Actions** tab.
+
+## First launch
+
+On its first run, Keyboard Toggler shows a welcome window containing the usage
+instructions, supported keys, safety shortcut, author information, and a
+**Run Keyboard Toggler when Windows starts** checkbox. It also includes the
+toggle behavior settings:
+
+- Continuous Windows-style repeating.
+- Randomized periodic key taps with a configurable interval and percentage.
+
+Select your preference and click **Minimize to tray**. The application then
+continues running in the Windows notification area. These options remain
+available from **Settings...** in the tray menu.
 
 ## Build locally
 
-Install the .NET 8 SDK and run:
+Install the .NET 8 SDK and Inno Setup 6, then run:
 
 ```bat
 build.bat
+```
+
+Inno Setup can be installed with:
+
+```powershell
+winget install --id JRSoftware.InnoSetup -e
 ```
 
 The executable is created at:
 
 ```text
 dist\KeyboardToggler.exe
+dist\KeyboardToggler-Setup.exe
 ```
 
 ## Compatibility
@@ -73,7 +106,7 @@ restricted by a game's terms or anti-cheat rules.
 
 ## Author
 
-Made by [Byron Iniotakis](https://iniotakis.com).
+Made by Byron Iniotakis — [Buy me a Beer](https://iniotakis.com).
 
 ## License
 
