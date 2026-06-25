@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>KeyboardToggler</AssemblyName>
+    <RootNamespace>KeyboardToggler</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>..\..\assets\KeyboardToggler.ico</ApplicationIcon>
+    <Version>1.0.0</Version>
+    <Authors>Byron Iniotakis</Authors>
+    <Company>Byron Iniotakis</Company>
+    <Copyright>Copyright © 2026 Byron Iniotakis</Copyright>
+    <Description>A lightweight Windows tray utility that turns numpad keys into press-once-to-repeat, press-again-to-stop toggles.</Description>
+    <PackageProjectUrl>https://iniotakis.com</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/orloxgr/Numpad-Toggler</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PublishSingleFile>true</PublishSingleFile>
+    <SelfContained>true</SelfContained>
+    <PublishTrimmed>false</PublishTrimmed>
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+  </PropertyGroup>
+</Project>
