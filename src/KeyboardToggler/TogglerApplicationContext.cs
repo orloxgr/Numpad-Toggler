@@ -9,8 +9,8 @@ internal sealed class TogglerApplicationContext : ApplicationContext
 {
     private const int ActivationWindowMilliseconds = 300;
 
-    private readonly HashSet<NumpadKey> _heldKeys = [];
-    private readonly Dictionary<NumpadKey, long> _nextRepeatAt = [];
+    private readonly HashSet<NumpadKey> _activeKeys = [];
+    private readonly Dictionary<NumpadKey, long> _nextActionAt = [];
     private readonly HashSet<NumpadKey> _suppressedPhysicalKeys = [];
     private readonly System.Windows.Forms.Timer _activationTimer;
     private readonly System.Windows.Forms.Timer _repeatTimer;
@@ -23,6 +23,7 @@ internal sealed class TogglerApplicationContext : ApplicationContext
     private readonly LowLevelKeyboardHook _keyboardHook;
 
     private NumpadKey? _pendingActivationKey;
+    private BehaviorOptions _behaviorOptions;
     private bool _activationChordActive;
     private bool _modeEnabled;
     private bool _emergencyF12Down;
@@ -30,6 +31,7 @@ internal sealed class TogglerApplicationContext : ApplicationContext
 
     internal TogglerApplicationContext()
     {
+        _behaviorOptions = UserSettings.LoadBehaviorOptions();
         _disabledIcon = TrayIconFactory.Create(enabled: false);
         _enabledIcon = TrayIconFactory.Create(enabled: true);
 
@@ -39,13 +41,18 @@ internal sealed class TogglerApplicationContext : ApplicationContext
             onClick: (_, _) => ToggleMode());
 
         var releaseMenuItem = new ToolStripMenuItem(
-            "Release all held keys",
+            "Stop all active keys",
             image: null,
             onClick: (_, _) =>
             {
-                ReleaseAllHeldKeys();
-                ShowStatus("All held numpad keys were released.");
+                StopAllActiveKeys();
+                ShowStatus("All active numpad keys were stopped.");
             });
+
+        var settingsMenuItem = new ToolStripMenuItem(
+            "Settings...",
+            image: null,
+            onClick: (_, _) => ShowSettings());
 
         var aboutMenuItem = new ToolStripMenuItem(
             "About",
@@ -63,6 +70,7 @@ internal sealed class TogglerApplicationContext : ApplicationContext
             _modeMenuItem,
             releaseMenuItem,
             new ToolStripSeparator(),
+            settingsMenuItem,
             aboutMenuItem,
             exitMenuItem
         ]);
@@ -95,7 +103,7 @@ internal sealed class TogglerApplicationContext : ApplicationContext
         {
             Interval = 10
         };
-        _repeatTimer.Tick += (_, _) => RepeatHeldKeys();
+        _repeatTimer.Tick += (_, _) => ProcessActiveKeys();
 
         try
         {
@@ -115,6 +123,20 @@ internal sealed class TogglerApplicationContext : ApplicationContext
         UpdateTrayState();
         ShowStatus(
             "Running. Press Numpad 0 + Numpad . together to enable toggle mode.");
+
+        if (!UserSettings.WelcomeHasBeenShown())
+        {
+            Application.Idle += ShowWelcomeOnIdle;
+        }
+    }
+
+    private void ShowWelcomeOnIdle(object? sender, EventArgs args)
+    {
+        Application.Idle -= ShowWelcomeOnIdle;
+
+        using var welcomeForm = new WelcomeForm();
+        welcomeForm.ShowDialog();
+        ApplySavedBehaviorOptions();
     }
 
     private void HandleKeyboardEvent(KeyboardHookEventArgs args)
@@ -213,7 +235,7 @@ internal sealed class TogglerApplicationContext : ApplicationContext
             return;
         }
 
-        ToggleHeldKey(key);
+        ToggleActiveKey(key);
     }
 
     private void HandleNumpadKeyUp(
@@ -293,7 +315,7 @@ internal sealed class TogglerApplicationContext : ApplicationContext
 
         if (_modeEnabled)
         {
-            ToggleHeldKey(key);
+            ToggleActiveKey(key);
         }
         else
         {
@@ -306,13 +328,15 @@ internal sealed class TogglerApplicationContext : ApplicationContext
         if (_modeEnabled)
         {
             DisableModeAndReleaseAll();
-            ShowStatus("Toggle mode disabled. All held keys were released.");
+            ShowStatus("Toggle mode disabled. All active keys were stopped.");
             return;
         }
 
         _modeEnabled = true;
         UpdateTrayState();
-        ShowStatus("Toggle mode enabled. Tap a numpad key to hold or release it.");
+        ShowStatus(_behaviorOptions.PeriodicPressEnabled
+            ? "Toggle mode enabled. Tap a numpad key to start or stop timed presses."
+            : "Toggle mode enabled. Tap a numpad key to hold or release it.");
     }
 
     private void DisableModeAndReleaseAll()
@@ -320,32 +344,45 @@ internal sealed class TogglerApplicationContext : ApplicationContext
         _activationTimer.Stop();
         _pendingActivationKey = null;
         _modeEnabled = false;
-        ReleaseAllHeldKeys();
+        StopAllActiveKeys();
         UpdateTrayState();
     }
 
-    private void ToggleHeldKey(NumpadKey key)
+    private void ToggleActiveKey(NumpadKey key)
     {
-        if (_heldKeys.Remove(key))
+        if (_activeKeys.Remove(key))
         {
-            _nextRepeatAt.Remove(key);
-            SendKey(key, keyDown: false);
+            _nextActionAt.Remove(key);
+
+            if (!_behaviorOptions.PeriodicPressEnabled)
+            {
+                SendKey(key, keyDown: false);
+            }
         }
         else
         {
-            SendKey(key, keyDown: true);
-            _heldKeys.Add(key);
-            _nextRepeatAt[key] =
-                Environment.TickCount64 + _initialRepeatDelayMilliseconds;
+            _activeKeys.Add(key);
+
+            if (_behaviorOptions.PeriodicPressEnabled)
+            {
+                _nextActionAt[key] =
+                    Environment.TickCount64 + GetNextPeriodicDelayMilliseconds();
+            }
+            else
+            {
+                SendKey(key, keyDown: true);
+                _nextActionAt[key] =
+                    Environment.TickCount64 + _initialRepeatDelayMilliseconds;
+            }
         }
 
         UpdateRepeatTimer();
         UpdateTrayState();
     }
 
-    private void RepeatHeldKeys()
+    private void ProcessActiveKeys()
     {
-        if (!_modeEnabled || _heldKeys.Count == 0)
+        if (!_modeEnabled || _activeKeys.Count == 0)
         {
             _repeatTimer.Stop();
             return;
@@ -353,29 +390,53 @@ internal sealed class TogglerApplicationContext : ApplicationContext
 
         var now = Environment.TickCount64;
 
-        foreach (var key in _heldKeys)
+        foreach (var key in _activeKeys)
         {
-            if (!_nextRepeatAt.TryGetValue(key, out var nextRepeatAt))
+            if (!_nextActionAt.TryGetValue(key, out var nextActionAt))
             {
-                _nextRepeatAt[key] = now + _initialRepeatDelayMilliseconds;
+                _nextActionAt[key] = now + (
+                    _behaviorOptions.PeriodicPressEnabled
+                        ? GetNextPeriodicDelayMilliseconds()
+                        : _initialRepeatDelayMilliseconds);
                 continue;
             }
 
-            if (now < nextRepeatAt)
+            if (now < nextActionAt)
             {
                 continue;
             }
 
-            // Windows only auto-repeats physical keyboard input. Re-send the
-            // key-down event to reproduce typematic behavior for injected keys.
-            SendKey(key, keyDown: true);
-            _nextRepeatAt[key] = now + _repeatIntervalMilliseconds;
+            if (_behaviorOptions.PeriodicPressEnabled)
+            {
+                ReplayTap(key);
+                _nextActionAt[key] =
+                    now + GetNextPeriodicDelayMilliseconds();
+            }
+            else
+            {
+                // Windows only auto-repeats physical keyboard input. Re-send
+                // key-down to reproduce typematic behavior for injected keys.
+                SendKey(key, keyDown: true);
+                _nextActionAt[key] = now + _repeatIntervalMilliseconds;
+            }
         }
+    }
+
+    private int GetNextPeriodicDelayMilliseconds()
+    {
+        var baseMilliseconds = _behaviorOptions.IntervalSeconds * 1000.0;
+        var randomFactor = _behaviorOptions.RandomFactorPercent / 100.0;
+        var randomOffset = (Random.Shared.NextDouble() * 2.0 - 1.0) *
+                           randomFactor;
+
+        return Math.Max(
+            100,
+            (int)Math.Round(baseMilliseconds * (1.0 + randomOffset)));
     }
 
     private void UpdateRepeatTimer()
     {
-        if (_modeEnabled && _heldKeys.Count > 0)
+        if (_modeEnabled && _activeKeys.Count > 0)
         {
             _repeatTimer.Start();
         }
@@ -391,17 +452,20 @@ internal sealed class TogglerApplicationContext : ApplicationContext
         SendKey(key, keyDown: false);
     }
 
-    private void ReleaseAllHeldKeys()
+    private void StopAllActiveKeys()
     {
         _repeatTimer.Stop();
-        _nextRepeatAt.Clear();
+        _nextActionAt.Clear();
 
-        foreach (var key in _heldKeys.ToArray())
+        if (!_behaviorOptions.PeriodicPressEnabled)
         {
-            SendKey(key, keyDown: false);
+            foreach (var key in _activeKeys.ToArray())
+            {
+                SendKey(key, keyDown: false);
+            }
         }
 
-        _heldKeys.Clear();
+        _activeKeys.Clear();
         UpdateTrayState();
     }
 
@@ -460,19 +524,19 @@ internal sealed class TogglerApplicationContext : ApplicationContext
             ? "Disable toggle mode"
             : "Enable toggle mode";
 
-        var heldSummary = _heldKeys.Count == 0
+        var activeSummary = _activeKeys.Count == 0
             ? "none"
-            : string.Join(", ", _heldKeys.Select(key => key.DisplayName));
+            : string.Join(", ", _activeKeys.Select(key => key.DisplayName));
 
         // NotifyIcon.Text is limited to 63 characters on supported Windows
         // versions, so show only the count when the full list is too long.
         var tooltip = _modeEnabled
-            ? $"Keyboard Toggler: enabled; held: {heldSummary}"
+            ? $"Keyboard Toggler: enabled; active: {activeSummary}"
             : "Keyboard Toggler: disabled";
 
         if (tooltip.Length > 63)
         {
-            tooltip = $"Keyboard Toggler: enabled; held keys: {_heldKeys.Count}";
+            tooltip = $"Keyboard Toggler: enabled; active keys: {_activeKeys.Count}";
         }
 
         _trayIcon.Text = tooltip;
@@ -488,27 +552,29 @@ internal sealed class TogglerApplicationContext : ApplicationContext
 
     private static void ShowAbout()
     {
-        MessageBox.Show(
-            "Keyboard Toggler 1.0.0\n\n" +
-            "A lightweight Windows tray utility that turns numpad keys " +
-            "into press-once-to-repeat, press-again-to-stop toggles.\n\n" +
-            "HOW TO USE\n" +
-            "• Press Numpad 0 + Numpad . together to enable or disable toggle mode.\n" +
-            "• While enabled, tap a numpad key once to start repeating it.\n" +
-            "• Tap the same key again to stop it.\n" +
-            "• Multiple numpad keys can repeat at the same time.\n" +
-            "• Repetition follows your Windows keyboard delay and speed settings.\n\n" +
-            "SUPPORTED KEYS\n" +
-            "Numpad 0–9, ., /, *, -, +, and Enter.\n\n" +
-            "SAFETY\n" +
-            "Press Ctrl + Alt + F12 at any time to disable toggle mode " +
-            "and release every active key.\n\n" +
-            "Made by Byron Iniotakis\n" +
-            "iniotakis.com\n\n" +
-            "github.com/orloxgr/Numpad-Toggler",
-            "About Keyboard Toggler",
-            MessageBoxButtons.OK,
-            MessageBoxIcon.Information);
+        using var aboutForm = new AboutForm();
+        aboutForm.ShowDialog();
+    }
+
+    private void ShowSettings()
+    {
+        DisableModeAndReleaseAll();
+
+        using var settingsForm = new SettingsForm();
+        if (settingsForm.ShowDialog() != DialogResult.OK)
+        {
+            return;
+        }
+
+        ApplySavedBehaviorOptions();
+        ShowStatus("Settings saved. Toggle mode remains disabled.");
+    }
+
+    private void ApplySavedBehaviorOptions()
+    {
+        StopAllActiveKeys();
+        _behaviorOptions = UserSettings.LoadBehaviorOptions();
+        UpdateTrayState();
     }
 
     protected override void ExitThreadCore()
@@ -520,13 +586,14 @@ internal sealed class TogglerApplicationContext : ApplicationContext
         }
 
         _disposed = true;
+        Application.Idle -= ShowWelcomeOnIdle;
         _activationTimer.Stop();
         _repeatTimer.Stop();
         _pendingActivationKey = null;
 
         try
         {
-            ReleaseAllHeldKeys();
+            StopAllActiveKeys();
         }
         finally
         {
